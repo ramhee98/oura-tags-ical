@@ -63,14 +63,15 @@ def main():
         return
 
     print("Loading existing calendar...")
-    existing_calendar, existing_uids = load_existing_calendar(ICAL_OUTPUT_PATH)
+    existing_calendar, existing_uids, existing_events = load_existing_calendar(ICAL_OUTPUT_PATH)
 
     print(f"Generating calendar with {len(tag_data)} new tag entries...")
     calendar = generate_tags_calendar(
         tag_data,
         existing_calendar,
         existing_uids,
-        custom_tag_names=CUSTOM_TAG_NAMES
+        custom_tag_names=CUSTOM_TAG_NAMES,
+        existing_events=existing_events
     )
 
     print(f"Saving calendar to {ICAL_OUTPUT_PATH}...")

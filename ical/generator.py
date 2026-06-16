@@ -77,10 +77,10 @@ def format_tag_label(tag: Dict, custom_tag_names: dict = None) -> str:
     label = tag_code.replace("tag_generic_", "").replace("_", " ").title()
     return f"🏷️ {label}" if label else "🏷️ Tag"
 
-def load_existing_calendar(path: str) -> tuple[Calendar, set[str]]:
+def load_existing_calendar(path: str) -> tuple[Calendar, set[str], dict]:
     """
-    Load an existing calendar file and return the calendar object and a set of existing UIDs.
-    Returns a new empty calendar and empty set if file doesn't exist.
+    Load an existing calendar file.
+    Returns (calendar, set of UIDs, dict mapping uid -> VEVENT component).
     """
     if not os.path.exists(path):
         print(f"No existing calendar found at {path}. Starting fresh.")
@@ -88,21 +88,24 @@ def load_existing_calendar(path: str) -> tuple[Calendar, set[str]]:
         empty_cal.add('prodid', '-//ramhee98//oura-tags-ical//EN')
         empty_cal.add('version', '2.0')
         empty_cal.add('x-wr-calname', 'Oura Tags')
-        return empty_cal, set()
+        return empty_cal, set(), {}
 
     try:
         with open(path, 'rb') as f:
             existing_cal = Calendar.from_ical(f.read())
 
         existing_uids = set()
+        existing_events = {}
         for component in existing_cal.walk():
             if component.name == "VEVENT":
                 uid = component.get('uid')
                 if uid:
-                    existing_uids.add(str(uid))
+                    uid_str = str(uid)
+                    existing_uids.add(uid_str)
+                    existing_events[uid_str] = component
 
         print(f"Loaded existing calendar with {len(existing_uids)} events.")
-        return existing_cal, existing_uids
+        return existing_cal, existing_uids, existing_events
 
     except Exception as e:
         print(f"Error loading existing calendar: {e}. Starting fresh.")
@@ -110,26 +113,38 @@ def load_existing_calendar(path: str) -> tuple[Calendar, set[str]]:
         empty_cal.add('prodid', '-//ramhee98//oura-tags-ical//EN')
         empty_cal.add('version', '2.0')
         empty_cal.add('x-wr-calname', 'Oura Tags')
-        return empty_cal, set()
+        return empty_cal, set(), {}
 
-def generate_tags_calendar(tag_data: List[Dict], existing_calendar: Calendar, existing_uids: set[str], custom_tag_names: dict = None) -> Calendar:
+def generate_tags_calendar(tag_data: List[Dict], existing_calendar: Calendar, existing_uids: set[str], custom_tag_names: dict = None, existing_events: dict = None) -> Calendar:
     """Generate iCal events from Oura enhanced tag data."""
     cal = existing_calendar
     added = 0
+    updated = 0
     skipped_existing = 0
     skipped_invalid = 0
     skipped_no_time = 0
 
+    if existing_events is None:
+        existing_events = {}
+
     for tag in tag_data:
         uid = tag.get("id") or _stable_uid_from_tag(tag)
-        if uid in existing_uids:
-            print(f"Skipping existing event with UID: {uid}")
-            skipped_existing += 1
-            continue
-
         tag_label = format_tag_label(tag, custom_tag_names)
-        tag_code = tag.get("tag_type_code", "unknown")
         comment = tag.get("comment", "")
+
+        if uid in existing_uids:
+            existing = existing_events.get(uid)
+            old_summary = str(existing.get('summary', '')) if existing else ''
+            old_description = str(existing.get('description', '')) if existing else ''
+            if old_summary == tag_label and old_description == comment:
+                skipped_existing += 1
+                continue
+            # Content changed — remove old event so we can re-add it updated
+            print(f"Updating changed event: {uid} ('{old_summary}' -> '{tag_label}')")
+            cal.subcomponents = [c for c in cal.subcomponents if not (c.name == 'VEVENT' and str(c.get('uid', '')) == uid)]
+            updated += 1
+
+        tag_code = tag.get("tag_type_code", "unknown")
 
         # Determine start/end times
         start_time = tag.get("start_time")
@@ -191,10 +206,11 @@ def generate_tags_calendar(tag_data: List[Dict], existing_calendar: Calendar, ex
             event.add('description', comment)
 
         cal.add_component(event)
-        added += 1
+        if uid not in existing_uids:
+            added += 1
 
     print(
-        f"Summary: added {added}, skipped {skipped_existing} existing, "
+        f"Summary: added {added}, updated {updated}, skipped {skipped_existing} existing, "
         f"{skipped_invalid} invalid, {skipped_no_time} without time info."
     )
     return cal

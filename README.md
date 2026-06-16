@@ -7,7 +7,8 @@ Generate a tag calendar from your Oura Ring [Enhanced Tags](https://support.oura
 - Fetches enhanced tag data from the Oura API v2
 - Converts tags into iCalendar format (`.ics`)
 - Preserves existing data: Automatically merges new data with existing calendar entries, preventing data loss
-- Duplicate prevention: Skips events that already exist in your calendar based on unique IDs
+- Auto-updates changed events: If a tag's name or comment was edited in the Oura app, the calendar event is overwritten on next sync
+- Duplicate prevention: Skips events that already exist and haven't changed
 - Supports pagination for large tag datasets
 - Emoji-labeled tags for quick recognition:
   - ☕ Caffeine, 🍷 Alcohol, 🍽️ Late Meal, 😰 Stressful Day
@@ -85,10 +86,10 @@ python3 main.py
 This will:
 1. Load any existing calendar data from your `tags.ics` file
 2. Fetch new enhanced tag data from the Oura API for the specified number of days
-3. Merge the new data with existing events (avoiding duplicates)
+3. Add new events and overwrite any events whose name or comment changed
 4. Save the updated calendar to `tags.ics`
 
-**Note**: The script automatically preserves your existing tag data, so you can run it regularly to update your calendar with new entries without losing historical data.
+**Note**: The script automatically preserves your existing tag data, so you can run it regularly to update your calendar with new entries without losing historical data. If a tag was renamed in the Oura app, the old calendar event will be replaced automatically.
 
 ### Discover custom tag UUIDs
 
