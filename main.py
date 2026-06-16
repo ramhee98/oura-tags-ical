@@ -1,13 +1,65 @@
+import argparse
+import re
 from config import OURA_TOKEN, ICAL_OUTPUT_PATH, DAYS_BACK, CUSTOM_TAG_NAMES
 from oura_api.client import fetch_tag_data
 from ical.generator import generate_tags_calendar, save_calendar, load_existing_calendar
 
+_UUID_PATTERN = re.compile(
+    r'^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$',
+    re.IGNORECASE
+)
+
+def discover_custom_tags(tag_data: list):
+    """Print a ready-to-paste CUSTOM_TAG_NAMES dict for all custom (UUID) tags found."""
+    seen = {}
+    last_occurrence = {}
+    for tag in tag_data:
+        code = tag.get("tag_type_code", "")
+        if _UUID_PATTERN.match(code):
+            if code not in seen:
+                name = tag.get("custom_name") or f"Custom Tag ({code[:8]})"
+                seen[code] = name
+            ts = tag.get("start_time") or tag.get("start_day") or ""
+            if ts > last_occurrence.get(code, ""):
+                last_occurrence[code] = ts
+
+    if not seen:
+        print("No custom tags found in the fetched data.")
+        print(f"Tip: try increasing DAYS_BACK in config.py to search further back.")
+        return
+
+    print(f"\nFound {len(seen)} custom tag(s). Add this to your config.py:\n")
+    print("CUSTOM_TAG_NAMES = {")
+    for uuid, name in seen.items():
+        already_mapped = uuid in CUSTOM_TAG_NAMES
+        if already_mapped:
+            label = CUSTOM_TAG_NAMES[uuid]
+            comment = "  # already in config"
+        else:
+            label = f"🏷️ {name}"
+            last_ts = last_occurrence.get(uuid, "")
+            comment = f"  # last seen: {last_ts}" if last_ts else ""
+        print(f'    "{uuid}": "{label}",{comment}')
+    print("}")
+
 def main():
+    parser = argparse.ArgumentParser(description="Sync Oura tags to iCalendar")
+    parser.add_argument(
+        "--discover",
+        action="store_true",
+        help="Print a ready-to-paste CUSTOM_TAG_NAMES dict for all custom tags found"
+    )
+    args = parser.parse_args()
+
     print(f"Fetching enhanced tag data for the past {DAYS_BACK} days...")
     tag_data = fetch_tag_data(OURA_TOKEN, days_back=DAYS_BACK)
 
     if not tag_data:
         print("No tag data found.")
+        return
+
+    if args.discover:
+        discover_custom_tags(tag_data)
         return
 
     print("Loading existing calendar...")

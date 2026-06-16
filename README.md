@@ -16,6 +16,7 @@ Generate a tag calendar from your Oura Ring [Enhanced Tags](https://support.oura
   - 🍺 Beer, 🍷 Wine, ☕ Coffee, ✈️ Airplane
   - 💊 Supplement, 💧 Hydration, 📓 Journal, and more
 - Configurable custom tag names with custom icons via `CUSTOM_TAG_NAMES`
+- `--discover` mode to auto-detect custom tag UUIDs and print a ready-to-paste `CUSTOM_TAG_NAMES` config block
 - Includes tag comments in event descriptions
 - Handles timed events, start-only events, and all-day events
 - Compatible with major calendar clients
@@ -75,6 +76,8 @@ CUSTOM_TAG_NAMES = {
 
 ## Usage
 
+### Sync tags to calendar
+
 ```bash
 python3 main.py
 ```
@@ -86,6 +89,25 @@ This will:
 4. Save the updated calendar to `tags.ics`
 
 **Note**: The script automatically preserves your existing tag data, so you can run it regularly to update your calendar with new entries without losing historical data.
+
+### Discover custom tag UUIDs
+
+```bash
+python3 main.py --discover
+```
+
+Prints a ready-to-paste `CUSTOM_TAG_NAMES` dict for all custom (UUID-based) tags found in the last `DAYS_BACK` days. Tags already mapped in `config.py` are shown with their current label. Unknown tags show their last occurrence timestamp to help you identify what they are:
+
+```
+Found 2 custom tag(s). Add this to your config.py:
+
+CUSTOM_TAG_NAMES = {
+    "d96e0d94-8f35-4708-a2a6-c575164824cc": "☕️ Cappuccino",  # already in config
+    "2d0c32d5-bf74-46e4-b7e6-cb2a62328a0e": "🏷️ Custom Tag (2d0c32d5)",  # last seen: 2026-02-06T06:47:20+01:00
+}
+```
+
+Increase `DAYS_BACK` in `config.py` if you expect older custom tags to appear.
 
 ## Example Calendar Output
 
