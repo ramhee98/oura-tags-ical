@@ -1,9 +1,16 @@
 from datetime import datetime, timezone, date, timedelta
-from typing import List, Dict
+from typing import List, Dict, Optional, Tuple
+from collections import Counter, defaultdict
 from icalendar import Calendar, Event
+import calendar as calendar_module
 import hashlib
 import os
 import re
+
+# UID prefix used for the auto-generated monthly summary events.
+# These are derived from the real tag events, so they are excluded from
+# the per-month counts and fully regenerated on every run.
+SUMMARY_UID_PREFIX = "oura-tag-summary-"
 
 # Map known tag_type_codes to human-readable names with emoji
 TAG_LABELS = {
@@ -214,6 +221,105 @@ def generate_tags_calendar(tag_data: List[Dict], existing_calendar: Calendar, ex
         f"{skipped_invalid} invalid, {skipped_no_time} without time info."
     )
     return cal
+
+def _is_summary_event(component) -> bool:
+    """True if a VEVENT is one of our generated monthly summary events."""
+    return str(component.get('uid', '')).startswith(SUMMARY_UID_PREFIX)
+
+def _event_month(component) -> Optional[Tuple[int, int]]:
+    """Return the (year, month) of a VEVENT's start, or None if it has no usable start."""
+    dtstart = component.get('dtstart')
+    if dtstart is None:
+        return None
+    dt = getattr(dtstart, 'dt', None)
+    # Normally a date (all-day) or datetime (timed); both expose .year/.month.
+    # A malformed/DURATION DTSTART yields something else (e.g. timedelta) — skip
+    # it like a missing start rather than crashing the whole run. (datetime is a
+    # subclass of date, so both valid cases pass this check.)
+    if not isinstance(dt, date):
+        return None
+    return (dt.year, dt.month)
+
+def add_monthly_summaries(calendar: Calendar) -> Calendar:
+    """
+    Insert/refresh an all-day summary event on the last day of each month that
+    contains tags, listing how many of each tag were added that month.
+
+    The summary events are derived from the real tag events, so they are
+    excluded from the counts and fully regenerated on every run (idempotent).
+    Events whose content is unchanged are preserved so calendar clients don't
+    see spurious updates.
+    """
+    # Tally tag labels per month, ignoring our own summary events.
+    months = defaultdict(Counter)  # (year, month) -> Counter(label -> count)
+    for component in calendar.walk():
+        if component.name != "VEVENT" or _is_summary_event(component):
+            continue
+        month = _event_month(component)
+        if month is None:
+            continue
+        label = str(component.get('summary', '')).strip() or "🏷️ Tag"
+        months[month][label] += 1
+
+    # Index existing summaries so we can preserve unchanged ones.
+    existing_summaries = {
+        str(c.get('uid')): c
+        for c in calendar.walk()
+        if c.name == "VEVENT" and _is_summary_event(c)
+    }
+
+    # Drop all existing summary events; we re-add fresh or preserved ones below.
+    calendar.subcomponents = [
+        c for c in calendar.subcomponents
+        if not (c.name == "VEVENT" and _is_summary_event(c))
+    ]
+
+    created = 0
+    preserved = 0
+    for (year, month), counter in sorted(months.items()):
+        uid = f"{SUMMARY_UID_PREFIX}{year:04d}-{month:02d}"
+        last_day = calendar_module.monthrange(year, month)[1]
+        day = date(year, month, last_day)
+        total = sum(counter.values())
+        month_name = day.strftime("%B %Y")
+        summary_title = f"📊 {month_name} Tag Summary ({total} tag{'s' if total != 1 else ''})"
+        # Most frequent first; ties broken alphabetically for stable output.
+        lines = [
+            f"{count}x {label}"
+            for label, count in sorted(counter.items(), key=lambda kv: (-kv[1], kv[0]))
+        ]
+        description = "\n".join(lines)
+
+        # Preserve an unchanged existing summary to avoid needless churn.
+        prev = existing_summaries.get(uid)
+        if prev is not None and str(prev.get('summary', '')) == summary_title \
+                and str(prev.get('description', '')) == description:
+            calendar.add_component(prev)
+            preserved += 1
+            continue
+
+        # Preserve the original CREATED time when refreshing an existing month's
+        # summary; only mint a new one for a genuinely new summary.
+        prev_created = prev.get('created') if prev is not None else None
+        created_val = prev_created.dt if prev_created is not None else datetime.now(timezone.utc)
+
+        event = Event()
+        event.add('uid', uid)
+        event.add('dtstamp', datetime.now(timezone.utc))
+        event.add('created', created_val)
+        event.add('dtstart', day)  # date value -> all-day event
+        event.add('summary', summary_title)
+        event.add('description', description)
+        event.add('transp', 'TRANSPARENT')  # informational; don't mark as busy
+        event.add('x-oura-summary', '1')
+        calendar.add_component(event)
+        created += 1
+
+    print(
+        f"Monthly summaries: {len(months)} month(s) "
+        f"({created} created/updated, {preserved} unchanged)."
+    )
+    return calendar
 
 def save_calendar(calendar: Calendar, path: str) -> bool:
     """Write the calendar to disk. Returns True on success, False on I/O error."""

@@ -2,7 +2,12 @@ import argparse
 import re
 from config import OURA_TOKEN, ICAL_OUTPUT_PATH, DAYS_BACK, CUSTOM_TAG_NAMES
 from oura_api.client import fetch_tag_data
-from ical.generator import generate_tags_calendar, save_calendar, load_existing_calendar
+from ical.generator import (
+    generate_tags_calendar,
+    save_calendar,
+    load_existing_calendar,
+    add_monthly_summaries,
+)
 
 _UUID_PATTERN = re.compile(
     r'^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$',
@@ -73,6 +78,9 @@ def main():
         custom_tag_names=CUSTOM_TAG_NAMES,
         existing_events=existing_events
     )
+
+    print("Refreshing monthly tag summaries...")
+    calendar = add_monthly_summaries(calendar)
 
     print(f"Saving calendar to {ICAL_OUTPUT_PATH}...")
     if not save_calendar(calendar, ICAL_OUTPUT_PATH):

@@ -8,6 +8,7 @@ Generate a tag calendar from your Oura Ring [Enhanced Tags](https://support.oura
 - Converts tags into iCalendar format (`.ics`)
 - Preserves existing data: Automatically merges new data with existing calendar entries, preventing data loss
 - Auto-updates changed events: If a tag's name or comment was edited in the Oura app, the calendar event is overwritten on next sync
+- Monthly summaries: Adds an all-day summary event on the last day of each month listing how many of each tag were logged that month
 - Duplicate prevention: Skips events that already exist and haven't changed
 - Supports pagination for large tag datasets
 - Emoji-labeled tags for quick recognition:
@@ -87,9 +88,31 @@ This will:
 1. Load any existing calendar data from your `tags.ics` file
 2. Fetch new enhanced tag data from the Oura API for the specified number of days
 3. Add new events and overwrite any events whose name or comment changed
-4. Save the updated calendar to `tags.ics`
+4. Refresh the monthly summary events
+5. Save the updated calendar to `tags.ics`
 
 **Note**: The script automatically preserves your existing tag data, so you can run it regularly to update your calendar with new entries without losing historical data. If a tag was renamed in the Oura app, the old calendar event will be replaced automatically.
+
+### Monthly summaries
+
+On every sync, the script adds (and keeps up to date) an **all-day summary event on the last day of each month** that contains tags. The event lists how many of each tag were logged that month, so you get an at-a-glance overview directly in your calendar app:
+
+**Title:**
+```
+📊 June 2026 Tag Summary (15 tags)
+```
+
+**Description:**
+```
+6x ☕️ Flat White
+4x ☕️ Cappuccino
+2x 🍺 Beer
+1x 🍵 Matcha Latte
+1x 🍷 Wine
+1x 🧊☕️ Iced Coffee
+```
+
+Summaries are derived from your real tag events, so they are recomputed on every run and never counted as tags themselves. The current month's summary updates as you keep logging tags, and unchanged summaries are left untouched to avoid spurious updates in calendar clients.
 
 ### Discover custom tag UUIDs
 
