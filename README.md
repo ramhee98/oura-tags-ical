@@ -21,6 +21,7 @@ Generate a tag calendar from your Oura Ring [Enhanced Tags](https://support.oura
 - `--discover` mode to auto-detect custom tag UUIDs and print a ready-to-paste `CUSTOM_TAG_NAMES` config block
 - Includes tag comments in event descriptions
 - Handles timed events, start-only events, and all-day events
+- Keeps the calendar in sync with the app: tags deleted (or edited) in Oura are removed from the calendar within the fetched `DAYS_BACK` window (disable with `--no-prune`)
 - Compatible with major calendar clients
 
 ## Requirements
@@ -132,6 +133,18 @@ CUSTOM_TAG_NAMES = {
 ```
 
 Increase `DAYS_BACK` in `config.py` if you expect older custom tags to appear.
+
+### Pruning deleted tags
+
+By default, each run removes calendar events whose tag no longer exists in Oura — for example, a tag you deleted or edited in the app. Pruning is scoped to the fetched window: only events whose start date falls within the last `DAYS_BACK` days are eligible, so older events are never touched (the fetch carries no information about them). Monthly summary events are regenerated separately and are never pruned.
+
+To keep stale events instead, run with `--no-prune`:
+
+```bash
+python3 main.py --no-prune
+```
+
+> Note: if a fetch returns no tags at all, nothing is pruned (the run exits early), so deleting the only tag in the window leaves its event until another tag is logged in that window.
 
 ## Example Calendar Output
 

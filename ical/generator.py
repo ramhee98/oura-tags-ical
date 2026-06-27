@@ -59,6 +59,10 @@ def _stable_uid_from_tag(tag: Dict) -> str:
     digest = hashlib.sha1(parts.encode("utf-8")).hexdigest()
     return f"oura-tag-{digest}"
 
+def _tag_uid(tag: Dict) -> str:
+    """The UID an event for this tag carries. Mirrors generate_tags_calendar."""
+    return tag.get("id") or _stable_uid_from_tag(tag)
+
 def format_tag_label(tag: Dict, custom_tag_names: dict = None) -> str:
     """Convert a tag to a human-readable label."""
     tag_code = tag.get("tag_type_code", "")
@@ -135,7 +139,7 @@ def generate_tags_calendar(tag_data: List[Dict], existing_calendar: Calendar, ex
         existing_events = {}
 
     for tag in tag_data:
-        uid = tag.get("id") or _stable_uid_from_tag(tag)
+        uid = _tag_uid(tag)
         tag_label = format_tag_label(tag, custom_tag_names)
         comment = tag.get("comment", "")
 
@@ -226,19 +230,29 @@ def _is_summary_event(component) -> bool:
     """True if a VEVENT is one of our generated monthly summary events."""
     return str(component.get('uid', '')).startswith(SUMMARY_UID_PREFIX)
 
-def _event_month(component) -> Optional[Tuple[int, int]]:
-    """Return the (year, month) of a VEVENT's start, or None if it has no usable start."""
+def _event_start_date(component) -> Optional[date]:
+    """
+    Return a VEVENT's start as a plain date (the .date() of a timed event, or
+    the date itself for an all-day event), or None if it has no usable start.
+
+    A malformed/DURATION DTSTART yields something else (e.g. timedelta) and is
+    treated like a missing start rather than crashing the whole run.
+    """
     dtstart = component.get('dtstart')
     if dtstart is None:
         return None
     dt = getattr(dtstart, 'dt', None)
-    # Normally a date (all-day) or datetime (timed); both expose .year/.month.
-    # A malformed/DURATION DTSTART yields something else (e.g. timedelta) — skip
-    # it like a missing start rather than crashing the whole run. (datetime is a
-    # subclass of date, so both valid cases pass this check.)
-    if not isinstance(dt, date):
-        return None
-    return (dt.year, dt.month)
+    # datetime is a subclass of date, so check it first to get the day portion.
+    if isinstance(dt, datetime):
+        return dt.date()
+    if isinstance(dt, date):
+        return dt
+    return None
+
+def _event_month(component) -> Optional[Tuple[int, int]]:
+    """Return the (year, month) of a VEVENT's start, or None if it has no usable start."""
+    d = _event_start_date(component)
+    return (d.year, d.month) if d is not None else None
 
 def add_monthly_summaries(calendar: Calendar) -> Calendar:
     """
@@ -319,6 +333,46 @@ def add_monthly_summaries(calendar: Calendar) -> Calendar:
         f"Monthly summaries: {len(months)} month(s) "
         f"({created} created/updated, {preserved} unchanged)."
     )
+    return calendar
+
+def prune_deleted_events(calendar: Calendar, tag_data: List[Dict], window_start: date, window_end: date) -> Calendar:
+    """
+    Remove tag events inside the fetched date window whose tag is no longer
+    present in Oura (i.e. it was deleted, or its content — and therefore its
+    content-derived UID — changed in the app).
+
+    Only events whose start date falls within [window_start, window_end] are
+    considered. Events outside the fetched window are left untouched because
+    the fetch carries no information about them, and monthly summary events are
+    never pruned (add_monthly_summaries regenerates those from scratch).
+    """
+    fetched_uids = {_tag_uid(tag) for tag in tag_data}
+
+    kept = []
+    removed = 0
+    for component in calendar.subcomponents:
+        if component.name != "VEVENT" or _is_summary_event(component):
+            kept.append(component)
+            continue
+
+        start = _event_start_date(component)
+        if start is None or not (window_start <= start <= window_end):
+            # Outside the fetched window (or undatable) — we can't reason about
+            # it from this fetch, so leave it alone.
+            kept.append(component)
+            continue
+
+        uid = str(component.get('uid', ''))
+        if uid in fetched_uids:
+            kept.append(component)
+            continue
+
+        summary = str(component.get('summary', ''))
+        print(f"Pruning event for tag deleted in app: {uid} ('{summary}')")
+        removed += 1
+
+    calendar.subcomponents = kept
+    print(f"Pruned {removed} deleted-tag event(s) in window {window_start} to {window_end}.")
     return calendar
 
 def save_calendar(calendar: Calendar, path: str) -> bool:

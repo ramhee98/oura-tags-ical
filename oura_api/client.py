@@ -1,12 +1,13 @@
 import requests
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, date
 
 OURA_API_BASE = "https://api.ouraring.com/v2/usercollection/enhanced_tag"
 
-def fetch_tag_data(token: str, days_back: int = 7) -> list:
+def fetch_tag_data(token: str, days_back: int = 7) -> tuple[list, date, date]:
     """
     Fetch enhanced tag data from Oura API for the past `days_back` days.
-    Returns a list of enhanced tag dictionaries.
+    Returns (tags, start_date, end_date). The queried date window is returned
+    so callers can scope pruning of deleted tags to exactly what was fetched.
     """
     headers = {
         "Authorization": f"Bearer {token}"
@@ -36,4 +37,4 @@ def fetch_tag_data(token: str, days_back: int = 7) -> list:
         if not next_token:
             break
 
-    return all_data
+    return all_data, start_date, end_date

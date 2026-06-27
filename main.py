@@ -7,6 +7,7 @@ from ical.generator import (
     save_calendar,
     load_existing_calendar,
     add_monthly_summaries,
+    prune_deleted_events,
 )
 
 _UUID_PATTERN = re.compile(
@@ -54,10 +55,15 @@ def main():
         action="store_true",
         help="Print a ready-to-paste CUSTOM_TAG_NAMES dict for all custom tags found"
     )
+    parser.add_argument(
+        "--no-prune",
+        action="store_true",
+        help="Keep calendar events whose tags were deleted in the Oura app (default: remove them)"
+    )
     args = parser.parse_args()
 
     print(f"Fetching enhanced tag data for the past {DAYS_BACK} days...")
-    tag_data = fetch_tag_data(OURA_TOKEN, days_back=DAYS_BACK)
+    tag_data, window_start, window_end = fetch_tag_data(OURA_TOKEN, days_back=DAYS_BACK)
 
     if not tag_data:
         print("No tag data found.")
@@ -78,6 +84,12 @@ def main():
         custom_tag_names=CUSTOM_TAG_NAMES,
         existing_events=existing_events
     )
+
+    if args.no_prune:
+        print("Skipping prune of deleted tags (--no-prune).")
+    else:
+        print("Pruning events for tags deleted in the app...")
+        calendar = prune_deleted_events(calendar, tag_data, window_start, window_end)
 
     print("Refreshing monthly tag summaries...")
     calendar = add_monthly_summaries(calendar)
