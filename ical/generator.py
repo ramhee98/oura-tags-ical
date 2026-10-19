@@ -141,7 +141,9 @@ def generate_tags_calendar(tag_data: List[Dict], existing_calendar: Calendar, ex
     for tag in tag_data:
         uid = _tag_uid(tag)
         tag_label = format_tag_label(tag, custom_tag_names)
-        comment = tag.get("comment", "")
+        # The API returns "comment": null for tags without one; normalize to ""
+        # so it compares equal to the empty description of an existing event.
+        comment = tag.get("comment") or ""
 
         if uid in existing_uids:
             existing = existing_events.get(uid)
