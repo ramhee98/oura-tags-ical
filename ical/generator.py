@@ -145,17 +145,14 @@ def generate_tags_calendar(tag_data: List[Dict], existing_calendar: Calendar, ex
         # so it compares equal to the empty description of an existing event.
         comment = tag.get("comment") or ""
 
-        if uid in existing_uids:
+        is_update = uid in existing_uids
+        if is_update:
             existing = existing_events.get(uid)
             old_summary = str(existing.get('summary', '')) if existing else ''
             old_description = str(existing.get('description', '')) if existing else ''
             if old_summary == tag_label and old_description == comment:
                 skipped_existing += 1
                 continue
-            # Content changed — remove old event so we can re-add it updated
-            print(f"Updating changed event: {uid} ('{old_summary}' -> '{tag_label}')")
-            cal.subcomponents = [c for c in cal.subcomponents if not (c.name == 'VEVENT' and str(c.get('uid', '')) == uid)]
-            updated += 1
 
         tag_code = tag.get("tag_type_code", "unknown")
 
@@ -218,9 +215,15 @@ def generate_tags_calendar(tag_data: List[Dict], existing_calendar: Calendar, ex
         if comment:
             event.add('description', comment)
 
-        cal.add_component(event)
-        if uid not in existing_uids:
+        if is_update:
+            # Content changed — replace the old event only now that the new one
+            # was built successfully, so an invalid update doesn't lose it.
+            print(f"Updating changed event: {uid} ('{old_summary}' -> '{tag_label}')")
+            cal.subcomponents = [c for c in cal.subcomponents if not (c.name == 'VEVENT' and str(c.get('uid', '')) == uid)]
+            updated += 1
+        else:
             added += 1
+        cal.add_component(event)
 
     print(
         f"Summary: added {added}, updated {updated}, skipped {skipped_existing} existing, "
