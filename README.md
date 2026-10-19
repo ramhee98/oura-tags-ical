@@ -144,7 +144,7 @@ To keep stale events instead, run with `--no-prune`:
 python3 main.py --no-prune
 ```
 
-> Note: if a fetch returns no tags at all, nothing is pruned (the run exits early), so deleting the only tag in the window leaves its event until another tag is logged in that window.
+Pruning also runs when a fetch returns no tags at all, so deleting the only tag(s) in the window removes their events too.
 
 ## Example Calendar Output
 

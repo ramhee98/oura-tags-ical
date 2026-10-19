@@ -65,13 +65,17 @@ def main():
     print(f"Fetching enhanced tag data for the past {DAYS_BACK} days...")
     tag_data, window_start, window_end = fetch_tag_data(OURA_TOKEN, days_back=DAYS_BACK)
 
-    if not tag_data:
-        print("No tag data found.")
-        return
-
     if args.discover:
+        if not tag_data:
+            print("No tag data found.")
+            return
         discover_custom_tags(tag_data)
         return
+
+    # An empty fetch still proceeds: it means every tag in the window was
+    # deleted, so their events must be pruned and the summaries refreshed.
+    if not tag_data:
+        print("No tag data found in the fetched window.")
 
     print("Loading existing calendar...")
     existing_calendar, existing_uids, existing_events = load_existing_calendar(ICAL_OUTPUT_PATH)
