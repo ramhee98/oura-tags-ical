@@ -8,7 +8,7 @@ Generate a tag calendar from your Oura Ring [Enhanced Tags](https://support.oura
 - Converts tags into iCalendar format (`.ics`)
 - Preserves existing data: Automatically merges new data with existing calendar entries, preventing data loss
 - Auto-updates changed events: If a tag's name or comment was edited in the Oura app, the calendar event is overwritten on next sync
-- Monthly summaries: Adds an all-day summary event on the last day of each month listing how many of each tag were logged that month
+- Monthly and yearly summaries: Adds an all-day summary event on the last day of each month and each year listing how many of each tag were logged in that period
 - Duplicate prevention: Skips events that already exist and haven't changed
 - Supports pagination for large tag datasets
 - Emoji-labeled tags for quick recognition:
@@ -89,12 +89,12 @@ This will:
 1. Load any existing calendar data from your `tags.ics` file
 2. Fetch new enhanced tag data from the Oura API for the specified number of days
 3. Add new events and overwrite any events whose name or comment changed
-4. Refresh the monthly summary events
+4. Refresh the monthly and yearly summary events
 5. Save the updated calendar to `tags.ics`
 
 **Note**: The script automatically preserves your existing tag data, so you can run it regularly to update your calendar with new entries without losing historical data. If a tag was renamed in the Oura app, the old calendar event will be replaced automatically.
 
-### Monthly summaries
+### Monthly and yearly summaries
 
 On every sync, the script adds (and keeps up to date) an **all-day summary event on the last day of each month** that contains tags. The event lists how many of each tag were logged that month, so you get an at-a-glance overview directly in your calendar app:
 
@@ -113,7 +113,9 @@ On every sync, the script adds (and keeps up to date) an **all-day summary event
 1x 🧊☕️ Iced Coffee
 ```
 
-Summaries are derived from your real tag events, so they are recomputed on every run and never counted as tags themselves. The current month's summary updates as you keep logging tags, and unchanged summaries are left untouched to avoid spurious updates in calendar clients.
+A matching **yearly summary** (e.g. `📊 2026 Tag Summary (180 tags)`) is added on December 31 of each year that contains tags. It counts only tags present in your calendar file, so a year you synced only partly shows a partial total.
+
+Summaries are derived from your real tag events, so they are recomputed on every run and never counted as tags themselves. The current month's and year's summaries update as you keep logging tags, and unchanged summaries are left untouched to avoid spurious updates in calendar clients.
 
 ### Discover custom tag UUIDs
 
@@ -136,7 +138,7 @@ Increase `DAYS_BACK` in `config.py` if you expect older custom tags to appear.
 
 ### Pruning deleted tags
 
-By default, each run removes calendar events whose tag no longer exists in Oura — for example, a tag you deleted or edited in the app. Pruning is scoped to the fetched window: only events whose start date falls within the last `DAYS_BACK` days are eligible, so older events are never touched (the fetch carries no information about them). Monthly summary events are regenerated separately and are never pruned.
+By default, each run removes calendar events whose tag no longer exists in Oura — for example, a tag you deleted or edited in the app. Pruning is scoped to the fetched window: only events whose start date falls within the last `DAYS_BACK` days are eligible, so older events are never touched (the fetch carries no information about them). Summary events are regenerated separately and are never pruned.
 
 To keep stale events instead, run with `--no-prune`:
 

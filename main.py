@@ -6,7 +6,7 @@ from ical.generator import (
     generate_tags_calendar,
     save_calendar,
     load_existing_calendar,
-    add_monthly_summaries,
+    add_tag_summaries,
     prune_deleted_events,
 )
 
@@ -95,8 +95,8 @@ def main():
         print("Pruning events for tags deleted in the app...")
         calendar = prune_deleted_events(calendar, tag_data, window_start, window_end)
 
-    print("Refreshing monthly tag summaries...")
-    calendar = add_monthly_summaries(calendar)
+    print("Refreshing monthly and yearly tag summaries...")
+    calendar = add_tag_summaries(calendar)
 
     print(f"Saving calendar to {ICAL_OUTPUT_PATH}...")
     if not save_calendar(calendar, ICAL_OUTPUT_PATH):

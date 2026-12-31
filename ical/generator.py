@@ -7,9 +7,10 @@ import hashlib
 import os
 import re
 
-# UID prefix used for the auto-generated monthly summary events.
+# UID prefix used for the auto-generated summary events: monthly ones end in
+# YYYY-MM, yearly ones in YYYY.
 # These are derived from the real tag events, so they are excluded from
-# the per-month counts and fully regenerated on every run.
+# the summary counts and fully regenerated on every run.
 SUMMARY_UID_PREFIX = "oura-tag-summary-"
 
 # Map known tag_type_codes to human-readable names with emoji
@@ -232,7 +233,7 @@ def generate_tags_calendar(tag_data: List[Dict], existing_calendar: Calendar, ex
     return cal
 
 def _is_summary_event(component) -> bool:
-    """True if a VEVENT is one of our generated monthly summary events."""
+    """True if a VEVENT is one of our generated monthly or yearly summary events."""
     return str(component.get('uid', '')).startswith(SUMMARY_UID_PREFIX)
 
 def _event_start_date(component) -> Optional[date]:
@@ -259,18 +260,20 @@ def _event_month(component) -> Optional[Tuple[int, int]]:
     d = _event_start_date(component)
     return (d.year, d.month) if d is not None else None
 
-def add_monthly_summaries(calendar: Calendar) -> Calendar:
+def add_tag_summaries(calendar: Calendar) -> Calendar:
     """
-    Insert/refresh an all-day summary event on the last day of each month that
-    contains tags, listing how many of each tag were added that month.
+    Insert/refresh an all-day summary event on the last day of each month and
+    each year that contains tags, listing how many of each tag were added in
+    that period.
 
     The summary events are derived from the real tag events, so they are
     excluded from the counts and fully regenerated on every run (idempotent).
     Events whose content is unchanged are preserved so calendar clients don't
     see spurious updates.
     """
-    # Tally tag labels per month, ignoring our own summary events.
+    # Tally tag labels per month and year, ignoring our own summary events.
     months = defaultdict(Counter)  # (year, month) -> Counter(label -> count)
+    years = defaultdict(Counter)  # year -> Counter(label -> count)
     for component in calendar.walk():
         if component.name != "VEVENT" or _is_summary_event(component):
             continue
@@ -279,6 +282,7 @@ def add_monthly_summaries(calendar: Calendar) -> Calendar:
             continue
         label = str(component.get('summary', '')).strip() or "🏷️ Tag"
         months[month][label] += 1
+        years[month[0]][label] += 1
 
     # Index existing summaries so we can preserve unchanged ones.
     existing_summaries = {
@@ -293,15 +297,19 @@ def add_monthly_summaries(calendar: Calendar) -> Calendar:
         if not (c.name == "VEVENT" and _is_summary_event(c))
     ]
 
+    # One (uid, day, period name, counter) entry per summary event.
+    periods = []
+    for (year, month), counter in sorted(months.items()):
+        day = date(year, month, calendar_module.monthrange(year, month)[1])
+        periods.append((f"{SUMMARY_UID_PREFIX}{year:04d}-{month:02d}", day, day.strftime("%B %Y"), counter))
+    for year, counter in sorted(years.items()):
+        periods.append((f"{SUMMARY_UID_PREFIX}{year:04d}", date(year, 12, 31), str(year), counter))
+
     created = 0
     preserved = 0
-    for (year, month), counter in sorted(months.items()):
-        uid = f"{SUMMARY_UID_PREFIX}{year:04d}-{month:02d}"
-        last_day = calendar_module.monthrange(year, month)[1]
-        day = date(year, month, last_day)
+    for uid, day, period_name, counter in periods:
         total = sum(counter.values())
-        month_name = day.strftime("%B %Y")
-        summary_title = f"📊 {month_name} Tag Summary ({total} tag{'s' if total != 1 else ''})"
+        summary_title = f"📊 {period_name} Tag Summary ({total} tag{'s' if total != 1 else ''})"
         # Most frequent first; ties broken alphabetically for stable output.
         lines = [
             f"{count}x {label}"
@@ -317,7 +325,7 @@ def add_monthly_summaries(calendar: Calendar) -> Calendar:
             preserved += 1
             continue
 
-        # Preserve the original CREATED time when refreshing an existing month's
+        # Preserve the original CREATED time when refreshing an existing
         # summary; only mint a new one for a genuinely new summary.
         prev_created = prev.get('created') if prev is not None else None
         created_val = prev_created.dt if prev_created is not None else datetime.now(timezone.utc)
@@ -335,7 +343,7 @@ def add_monthly_summaries(calendar: Calendar) -> Calendar:
         created += 1
 
     print(
-        f"Monthly summaries: {len(months)} month(s) "
+        f"Tag summaries: {len(months)} month(s), {len(years)} year(s) "
         f"({created} created/updated, {preserved} unchanged)."
     )
     return calendar
@@ -348,8 +356,8 @@ def prune_deleted_events(calendar: Calendar, tag_data: List[Dict], window_start:
 
     Only events whose start date falls within [window_start, window_end] are
     considered. Events outside the fetched window are left untouched because
-    the fetch carries no information about them, and monthly summary events are
-    never pruned (add_monthly_summaries regenerates those from scratch).
+    the fetch carries no information about them, and summary events are
+    never pruned (add_tag_summaries regenerates those from scratch).
     """
     fetched_uids = {_tag_uid(tag) for tag in tag_data}
 
