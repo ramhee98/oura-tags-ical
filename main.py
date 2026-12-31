@@ -1,6 +1,14 @@
 import argparse
 import re
 from config import OURA_TOKEN, ICAL_OUTPUT_PATH, DAYS_BACK, CUSTOM_TAG_NAMES
+try:
+    from config import MONTHLY_SUMMARY
+except ImportError:
+    MONTHLY_SUMMARY = True
+try:
+    from config import YEARLY_SUMMARY
+except ImportError:
+    YEARLY_SUMMARY = True
 from oura_api.client import fetch_tag_data
 from ical.generator import (
     generate_tags_calendar,
@@ -96,7 +104,7 @@ def main():
         calendar = prune_deleted_events(calendar, tag_data, window_start, window_end)
 
     print("Refreshing monthly and yearly tag summaries...")
-    calendar = add_tag_summaries(calendar)
+    calendar = add_tag_summaries(calendar, CUSTOM_TAG_NAMES, monthly=MONTHLY_SUMMARY, yearly=YEARLY_SUMMARY)
 
     print(f"Saving calendar to {ICAL_OUTPUT_PATH}...")
     if not save_calendar(calendar, ICAL_OUTPUT_PATH):

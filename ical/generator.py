@@ -1,5 +1,5 @@
 from datetime import datetime, timezone, date, timedelta
-from typing import List, Dict, Optional, Tuple
+from typing import List, Dict, Optional
 from collections import Counter, defaultdict
 from icalendar import Calendar, Event
 import calendar as calendar_module
@@ -145,6 +145,7 @@ def generate_tags_calendar(tag_data: List[Dict], existing_calendar: Calendar, ex
         # The API returns "comment": null for tags without one; normalize to ""
         # so it compares equal to the empty description of an existing event.
         comment = tag.get("comment") or ""
+        tag_code = tag.get("tag_type_code") or ""
 
         is_update = uid in existing_uids
         if is_update:
@@ -152,10 +153,11 @@ def generate_tags_calendar(tag_data: List[Dict], existing_calendar: Calendar, ex
             old_summary = str(existing.get('summary', '')) if existing else ''
             old_description = str(existing.get('description', '')) if existing else ''
             if old_summary == tag_label and old_description == comment:
+                # Backfill the code on events written before X-OURA-TAG existed.
+                if existing is not None and tag_code and existing.get('x-oura-tag') is None:
+                    existing.add('x-oura-tag', tag_code)
                 skipped_existing += 1
                 continue
-
-        tag_code = tag.get("tag_type_code", "unknown")
 
         # Determine start/end times
         start_time = tag.get("start_time")
@@ -213,6 +215,9 @@ def generate_tags_calendar(tag_data: List[Dict], existing_calendar: Calendar, ex
 
         # Build description
         event.add('summary', tag_label)
+        if tag_code:
+            # Raw tag code, so summaries can count a tag across renames.
+            event.add('x-oura-tag', tag_code)
         if comment:
             event.add('description', comment)
 
@@ -255,96 +260,132 @@ def _event_start_date(component) -> Optional[date]:
         return dt
     return None
 
-def _event_month(component) -> Optional[Tuple[int, int]]:
-    """Return the (year, month) of a VEVENT's start, or None if it has no usable start."""
-    d = _event_start_date(component)
-    return (d.year, d.month) if d is not None else None
-
-def add_tag_summaries(calendar: Calendar) -> Calendar:
+def _is_tag_event(component) -> bool:
     """
-    Insert/refresh an all-day summary event on the last day of each month and
-    each year that contains tags, listing how many of each tag were added in
-    that period.
-
-    The summary events are derived from the real tag events, so they are
-    excluded from the counts and fully regenerated on every run (idempotent).
-    Events whose content is unchanged are preserved so calendar clients don't
-    see spurious updates.
+    True if a VEVENT was generated from an Oura tag, as opposed to a summary or
+    an unrelated event in the same calendar. Events written before X-OURA-TAG
+    existed are recognised by their UID (Oura's UUID or our content hash).
     """
-    # Tally tag labels per month and year, ignoring our own summary events.
+    if component.name != "VEVENT" or _is_summary_event(component):
+        return False
+    if component.get('x-oura-tag') is not None:
+        return True
+    uid = str(component.get('uid', ''))
+    return uid.startswith("oura-tag-") or _UUID_PATTERN.match(uid) is not None
+
+def _current_labels(events: List, custom_tag_names: dict = None) -> Dict[str, str]:
+    """
+    Map each tag code in the given events to its current label: the configured
+    or built-in one, otherwise the title of the code's most recent event (which
+    carries the latest name set in the Oura app).
+    """
+    labels = {}
+    for event in sorted(events, key=_event_start_date):
+        code = str(event.get('x-oura-tag', ''))
+        if not code:
+            continue
+        if code in TAG_LABELS or code in (custom_tag_names or {}):
+            labels[code] = format_tag_label({"tag_type_code": code}, custom_tag_names)
+        else:
+            labels[code] = str(event.get('summary', '')).strip() or "🏷️ Tag"
+    return labels
+
+def _build_summary_event(uid: str, last_day: date, title: str, counter: Counter) -> Event:
+    """Create an all-day summary event on the last day of a period."""
+    lines = [f"Tags: {sum(counter.values())}"]
+    # Most frequent first; ties broken alphabetically for stable output.
+    lines.extend(
+        f"{count}x {label}"
+        for label, count in sorted(counter.items(), key=lambda kv: (-kv[1], kv[0]))
+    )
+
+    event = Event()
+    event.add('uid', uid)
+    event.add('dtstart', last_day)  # date value -> all-day event
+    event.add('dtend', last_day + timedelta(days=1))
+    now_utc = datetime.now(timezone.utc)
+    event.add('dtstamp', now_utc)
+    event.add('created', now_utc)
+    event.add('last-modified', now_utc)
+    event.add('transp', 'TRANSPARENT')  # informational; don't mark as busy
+    event.add('x-oura-summary', '1')
+    event.add('summary', title)
+    event.add('description', "\n".join(lines))
+    return event
+
+def add_tag_summaries(calendar: Calendar, custom_tag_names: dict = None, monthly: bool = True, yearly: bool = True) -> Calendar:
+    """
+    Insert/refresh an all-day summary event on the last day of each month
+    and/or each year that contains tags, listing how many of each tag were
+    added in that period.
+
+    Tags are counted by their X-OURA-TAG code, so renaming a tag also renames
+    it in past summaries. Older events without a code are counted by title.
+
+    Previously generated summaries are always dropped (so none linger after a
+    kind is disabled) and re-added when enabled. Summaries whose content is
+    unchanged are preserved so calendar clients don't see spurious updates.
+    """
+    tag_events = [
+        c for c in calendar.walk("VEVENT")
+        if _is_tag_event(c) and _event_start_date(c) is not None
+    ]
+    labels = _current_labels(tag_events, custom_tag_names)
+
     months = defaultdict(Counter)  # (year, month) -> Counter(label -> count)
     years = defaultdict(Counter)  # year -> Counter(label -> count)
-    for component in calendar.walk():
-        if component.name != "VEVENT" or _is_summary_event(component):
-            continue
-        month = _event_month(component)
-        if month is None:
-            continue
-        label = str(component.get('summary', '')).strip() or "🏷️ Tag"
-        months[month][label] += 1
-        years[month[0]][label] += 1
+    for event in tag_events:
+        day = _event_start_date(event)
+        code = str(event.get('x-oura-tag', ''))
+        label = labels.get(code) or str(event.get('summary', '')).strip() or "🏷️ Tag"
+        months[(day.year, day.month)][label] += 1
+        years[day.year][label] += 1
 
-    # Index existing summaries so we can preserve unchanged ones.
+    events = []
+    if monthly:
+        for (year, month), counter in sorted(months.items()):
+            last_day = date(year, month, calendar_module.monthrange(year, month)[1])
+            events.append(_build_summary_event(
+                f"{SUMMARY_UID_PREFIX}{year:04d}-{month:02d}", last_day,
+                f"📊 Tag Summary, {last_day.strftime('%B %Y')}", counter,
+            ))
+    if yearly:
+        for year, counter in sorted(years.items()):
+            events.append(_build_summary_event(
+                f"{SUMMARY_UID_PREFIX}{year:04d}", date(year, 12, 31),
+                f"🏆 Yearly Tag Summary, {year}", counter,
+            ))
+
+    # Index existing summaries so we can preserve unchanged ones, then drop them
+    # all; fresh or preserved ones are re-added below.
     existing_summaries = {
-        str(c.get('uid')): c
-        for c in calendar.walk()
-        if c.name == "VEVENT" and _is_summary_event(c)
+        str(c.get('uid')): c for c in calendar.walk("VEVENT") if _is_summary_event(c)
     }
-
-    # Drop all existing summary events; we re-add fresh or preserved ones below.
     calendar.subcomponents = [
         c for c in calendar.subcomponents
         if not (c.name == "VEVENT" and _is_summary_event(c))
     ]
 
-    # One (uid, day, period name, counter) entry per summary event.
-    periods = []
-    for (year, month), counter in sorted(months.items()):
-        day = date(year, month, calendar_module.monthrange(year, month)[1])
-        periods.append((f"{SUMMARY_UID_PREFIX}{year:04d}-{month:02d}", day, day.strftime("%B %Y"), counter))
-    for year, counter in sorted(years.items()):
-        periods.append((f"{SUMMARY_UID_PREFIX}{year:04d}", date(year, 12, 31), str(year), counter))
-
     created = 0
     preserved = 0
-    for uid, day, period_name, counter in periods:
-        total = sum(counter.values())
-        summary_title = f"📊 {period_name} Tag Summary ({total} tag{'s' if total != 1 else ''})"
-        # Most frequent first; ties broken alphabetically for stable output.
-        lines = [
-            f"{count}x {label}"
-            for label, count in sorted(counter.items(), key=lambda kv: (-kv[1], kv[0]))
-        ]
-        description = "\n".join(lines)
-
-        # Preserve an unchanged existing summary to avoid needless churn.
-        prev = existing_summaries.get(uid)
-        if prev is not None and str(prev.get('summary', '')) == summary_title \
-                and str(prev.get('description', '')) == description:
+    for event in events:
+        prev = existing_summaries.pop(str(event.get('uid')), None)
+        if prev is not None and all(
+            str(prev.get(key, '')) == str(event.get(key, '')) for key in ('summary', 'description')
+        ):
             calendar.add_component(prev)
             preserved += 1
             continue
-
-        # Preserve the original CREATED time when refreshing an existing
-        # summary; only mint a new one for a genuinely new summary.
-        prev_created = prev.get('created') if prev is not None else None
-        created_val = prev_created.dt if prev_created is not None else datetime.now(timezone.utc)
-
-        event = Event()
-        event.add('uid', uid)
-        event.add('dtstamp', datetime.now(timezone.utc))
-        event.add('created', created_val)
-        event.add('dtstart', day)  # date value -> all-day event
-        event.add('summary', summary_title)
-        event.add('description', description)
-        event.add('transp', 'TRANSPARENT')  # informational; don't mark as busy
-        event.add('x-oura-summary', '1')
+        # Preserve the original CREATED time when refreshing a summary.
+        if prev is not None and prev.get('created') is not None:
+            event.pop('created', None)
+            event.add('created', prev.get('created').dt)
         calendar.add_component(event)
         created += 1
 
     print(
-        f"Tag summaries: {len(months)} month(s), {len(years)} year(s) "
-        f"({created} created/updated, {preserved} unchanged)."
+        f"Tag summaries: {len(months) if monthly else 0} month(s), {len(years) if yearly else 0} year(s) "
+        f"({created} created/updated, {preserved} unchanged, {len(existing_summaries)} removed)."
     )
     return calendar
 

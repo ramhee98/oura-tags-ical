@@ -70,6 +70,12 @@ ICAL_OUTPUT_PATH = "./tags.ics"
 # Number of past days to fetch tag data for
 DAYS_BACK = 7
 
+# Add an all-day "Tag Summary" event on the last day of each month
+MONTHLY_SUMMARY = True
+
+# Add an all-day "Yearly Tag Summary" event on December 31 of each year
+YEARLY_SUMMARY = True
+
 # Map custom tag UUIDs to human-readable names (include your own emoji/icon)
 # Find your tag UUIDs by running: python3 main.py (check the Description field in generated events)
 CUSTOM_TAG_NAMES = {
@@ -100,11 +106,12 @@ On every sync, the script adds (and keeps up to date) an **all-day summary event
 
 **Title:**
 ```
-📊 June 2026 Tag Summary (15 tags)
+📊 Tag Summary, June 2026
 ```
 
 **Description:**
 ```
+Tags: 15
 6x ☕️ Flat White
 4x ☕️ Cappuccino
 2x 🍺 Beer
@@ -113,9 +120,11 @@ On every sync, the script adds (and keeps up to date) an **all-day summary event
 1x 🧊☕️ Iced Coffee
 ```
 
-A matching **yearly summary** (e.g. `📊 2026 Tag Summary (180 tags)`) is added on December 31 of each year that contains tags. It counts only tags present in your calendar file, so a year you synced only partly shows a partial total.
+A matching **yearly summary** (e.g. `🏆 Yearly Tag Summary, 2026`) is added on December 31 of each year that contains tags. It counts only tags present in your calendar file, so a year you synced only partly shows a partial total.
 
-Summaries are derived from your real tag events, so they are recomputed on every run and never counted as tags themselves. The current month's and year's summaries update as you keep logging tags, and unchanged summaries are left untouched to avoid spurious updates in calendar clients.
+Summaries are derived from your real tag events, so they are recomputed on every run and never counted as tags themselves. The current month's and year's summaries update as you keep logging tags, and unchanged summaries are left untouched to avoid spurious updates in calendar clients. Set `MONTHLY_SUMMARY = False` or `YEARLY_SUMMARY = False` to remove them.
+
+Tag names follow your current `CUSTOM_TAG_NAMES`, also for past months. Events written by older versions lack the tag code this relies on and are counted by their title; run once with a larger `DAYS_BACK` to update them.
 
 ### Discover custom tag UUIDs
 

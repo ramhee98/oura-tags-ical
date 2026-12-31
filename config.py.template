@@ -7,6 +7,12 @@ ICAL_OUTPUT_PATH = "./tags.ics"
 # Number of past days to fetch tag data for
 DAYS_BACK = 7
 
+# Add an all-day "Tag Summary" event on the last day of each month
+MONTHLY_SUMMARY = True
+
+# Add an all-day "Yearly Tag Summary" event on December 31 of each year
+YEARLY_SUMMARY = True
+
 # Map custom tag UUIDs to human-readable names (include your own emoji/icon)
 # Run once to see UUIDs in event descriptions, then fill in names here
 CUSTOM_TAG_NAMES = {
